@@ -73,8 +73,9 @@ export async function onRequestPatch(context) {
                 typeof time !== "string" || !/^(1[1-9]):00$/.test(time)) {
                 return new Response(JSON.stringify({ error: "Choose a valid future date and a clinic time between 11:00 AM and 07:00 PM." }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
             }
+            const dateCheck = new Date(date + "T00:00:00Z");
             const scheduled = new Date(date + "T" + time + ":00+05:00");
-            if (!Number.isFinite(scheduled.getTime()) || scheduled.getTime() <= Date.now()) {
+            if (!Number.isFinite(dateCheck.getTime()) || dateCheck.toISOString().slice(0, 10) !== date || !Number.isFinite(scheduled.getTime()) || scheduled.getTime() <= Date.now()) {
                 return new Response(JSON.stringify({ error: "The new appointment time must be in the future." }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
             }
             const beforeMove = await env.DB.prepare("SELECT status, patient_id, doctor_id FROM appointments WHERE id = ?").bind(id).first();
