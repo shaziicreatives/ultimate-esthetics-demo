@@ -466,6 +466,11 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
 #loginView .field label{pointer-events:none!important}
 
 
+#loginView{z-index:11010!important;pointer-events:auto!important}
+#loginView .login-card{position:relative!important;z-index:11011!important;pointer-events:auto!important}
+#loginView #loginForm{position:relative!important;z-index:11012!important;pointer-events:auto!important}
+#loginView #loginBtn{position:relative!important;z-index:11014!important;display:block!important;width:100%!important;min-height:46px!important;pointer-events:auto!important;cursor:pointer!important;touch-action:manipulation!important}
+#loginView #loginBtn:disabled{cursor:wait!important}
 </style>
 </head>
 <body>
@@ -484,6 +489,58 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
   </div>
 </div>
 
+
+<script>
+/* Login is intentionally isolated from the large dashboard script so dashboard startup errors cannot disable sign-in. */
+(() => {
+  const form = document.getElementById('loginForm');
+  if (!form || form.dataset.loginBound === '1') return;
+  form.dataset.loginBound = '1';
+  const button = document.getElementById('loginBtn');
+  const error = document.getElementById('loginErr');
+  const username = document.getElementById('uName');
+  const password = document.getElementById('uPass');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!form.reportValidity() || button.disabled || button.hidden) return;
+    error.hidden = true;
+    button.disabled = true;
+    button.textContent = 'Verifying…';
+    try {
+      const response = await fetch('/api/admin/login', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ username: username.value.trim(), password: password.value })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.success === true) {
+        try { localStorage.removeItem('ue_login_locked_until'); } catch (_) {}
+        password.value = '';
+        button.textContent = 'Opening clinic…';
+        window.location.reload();
+        return;
+      }
+      if (response.status === 423 || data.locked) {
+        button.hidden = true;
+        document.getElementById('forgotBtn').hidden = true;
+        document.getElementById('contactDeveloperBtn').hidden = false;
+        username.disabled = true;
+        password.disabled = true;
+      }
+      error.textContent = data.error || (response.status === 503 ? 'Login service is not ready. Please try again.' : 'Invalid username or password.');
+      error.hidden = false;
+    } catch (_) {
+      error.textContent = 'Unable to connect. Please check your internet and try again.';
+      error.hidden = false;
+    } finally {
+      if (!button.hidden && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'Sign In';
+      }
+    }
+  });
+})();
+</script>
 
 <div id="appView">
   <div class="app">
@@ -915,30 +972,6 @@ function restoreLoginLockState() {
   try { if (Number(localStorage.getItem('ue_login_locked_until')||0)>Date.now()) showLoginLocked(); else localStorage.removeItem('ue_login_locked_until'); } catch(e) {}
 }
 restoreLoginLockState();
-$('#loginForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const err = $('#loginErr'), btn = $('#loginBtn'); if(btn.hidden)return; err.hidden = true; btn.disabled = true; btn.textContent = 'Verifying...';
-  try {
-    const res = await fetch('/api/admin/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#uName').value.trim(), password: $('#uPass').value }) });
-    let d = {}; try { d = await res.json(); } catch (x) { }
-    if (res.ok && d.success === true) {
-      try{localStorage.removeItem('ue_login_locked_until');}catch(x){}
-      $('#uPass').value = '';
-      seenPendingIds = null;
-      state.loginMethod = d.auth_method || '';
-      state.currentUser = { username: d.username, role: d.role };
-      if (beepCtx && beepCtx.state === 'suspended') beepCtx.resume();
-      const loaded = await boot(true);
-      if (loaded) announceLoginSuccess();
-    }
-    else if (res.status === 423 || d.locked) { showLoginLocked(); }
-    else { playWrongPasswordAlert(); err.textContent = d.error || 'Invalid username or password.'; err.hidden = false; toast('Wrong username or password.'); }
-  } catch (x) {
-    err.textContent = x && x.message ? x.message : 'Unable to connect to the server.';
-    err.hidden = false;
-  }
-  if(!btn.hidden){btn.disabled = false; btn.textContent = 'Sign In';}
-});
 $('#logoutBtn').addEventListener('click', async () => {
   try { await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) { }
   state.sig = ''; showLogin();
