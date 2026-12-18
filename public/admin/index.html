@@ -474,7 +474,7 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
     <div class="brand-mark">U</div>
     <h2>Ultimate Esthetics</h2>
     <p>Sign in to access clinic desk</p>
-    <form id="loginForm" style="display:flex;flex-direction:column;gap:12px;text-align:left" autocomplete="off">
+    <form id="loginForm" onsubmit="event.preventDefault()" style="display:flex;flex-direction:column;gap:12px;text-align:left" autocomplete="off">
       <div class="field"><label for="uName">Username</label><input class="inp" id="uName" type="text" required placeholder="Enter username" autocomplete="username"></div>
       <div class="field"><label for="uPass">Password</label><input class="inp" id="uPass" type="password" required placeholder="Enter password" autocomplete="current-password"></div>
       <div id="loginErr" class="err" hidden></div>
