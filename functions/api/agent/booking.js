@@ -1,0 +1,175 @@
+import { notifyClinicStaff } from "../../_shared/web-push.js";
+import { syncPatientToDrive } from "../../_shared/google-drive-sync.js";
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store, max-age=0",
+    "X-Content-Type-Options": "nosniff"
+  }
+});
+
+function safeEqual(a, b) {
+  const left = new TextEncoder().encode(String(a));
+  const right = new TextEncoder().encode(String(b));
+  let diff = left.length ^ right.length;
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i++) diff |= (left[i] || 0) ^ (right[i] || 0);
+  return diff === 0;
+}
+
+function authorized(request, env) {
+  const secret = String(env.WHATSAPP_BOOKING_CONNECTOR_TOKEN || "");
+  const header = request.headers.get("Authorization") || "";
+  const supplied = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  return secret.length >= 32 && supplied.length >= 32 && safeEqual(secret, supplied);
+}
+
+function clinicDate() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return values.year + "-" + values.month + "-" + values.day;
+}
+
+function validDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && value >= clinicDate();
+}
+
+function validPhone(value) {
+  return typeof value === "string" && /^\+[1-9]\d{7,14}$/.test(value);
+}
+
+async function getSlots(env, doctorId, date) {
+  const { results } = await env.DB.prepare(
+    "SELECT time FROM appointments WHERE doctor_id = ? AND date = ? AND status NOT IN ('cancelled', 'rejected', 'no_show')"
+  ).bind(doctorId, date).all();
+  const booked = new Set((results || []).map(row => Number(String(row.time).slice(0, 2))));
+  let available = [];
+  for (let hour = 11; hour <= 19; hour++) if (!booked.has(hour)) available.push(hour);
+  if (date === clinicDate()) {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const currentMinutes = Number(values.hour) * 60 + Number(values.minute);
+    available = available.filter(hour => hour * 60 > currentMinutes);
+  }
+  return available;
+}
+
+export async function onRequestPost({ request, env, waitUntil }) {
+  if (!authorized(request, env)) return json({ ok: false, error: "Unauthorized connector request." }, 401);
+  if (!env.DB) return json({ ok: false, error: "Clinic database is unavailable." }, 503);
+
+  let body;
+  try {
+    const raw = await request.arrayBuffer();
+    if (raw.byteLength > 8192) return json({ ok: false, error: "Request too large." }, 413);
+    body = JSON.parse(new TextDecoder().decode(raw) || "{}");
+  } catch {
+    return json({ ok: false, error: "Invalid JSON request." }, 400);
+  }
+
+  try {
+    if (body.action === "doctors") {
+      const { results } = await env.DB.prepare(
+        "SELECT id, name, title FROM doctors WHERE is_active = 1 ORDER BY sort_order, id"
+      ).all();
+      return json({ ok: true, doctors: results || [] });
+    }
+
+    if (body.action === "slots") {
+      const doctorId = Number(body.doctor_id);
+      if (!Number.isSafeInteger(doctorId) || doctorId < 1 || !validDate(body.date)) {
+        return json({ ok: false, error: "A valid doctor and future date are required." }, 400);
+      }
+      const doctor = await env.DB.prepare(
+        "SELECT id FROM doctors WHERE id = ? AND is_active = 1"
+      ).bind(doctorId).first();
+      if (!doctor) return json({ ok: false, error: "Doctor not found." }, 404);
+      return json({
+        ok: true,
+        date: body.date,
+        doctor_id: doctorId,
+        available_slots: await getSlots(env, doctorId, body.date)
+      });
+    }
+
+    if (body.action !== "book") return json({ ok: false, error: "Unsupported appointment action." }, 400);
+
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
+    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+    const doctorId = Number(body.doctor_id);
+    const hour = Number(body.time);
+    const date = body.date;
+    const externalId = typeof body.external_booking_id === "string" ? body.external_booking_id.trim().slice(0, 120) : "";
+
+    if (!name || !validPhone(phone) || !Number.isSafeInteger(doctorId) || doctorId < 1 ||
+        !validDate(date) || !Number.isInteger(hour) || hour < 11 || hour > 19 || !externalId) {
+      return json({ ok: false, error: "Name, valid WhatsApp phone, doctor, future date, time and booking reference are required." }, 400);
+    }
+
+    const existingBooking = await env.DB.prepare(
+      "SELECT id, status, date, time, doctor_id FROM appointments WHERE external_booking_id = ?"
+    ).bind(externalId).first();
+    if (existingBooking) return json({ ok: true, duplicate: true, appointment: existingBooking });
+
+    const doctor = await env.DB.prepare(
+      "SELECT id FROM doctors WHERE id = ? AND is_active = 1"
+    ).bind(doctorId).first();
+    if (!doctor) return json({ ok: false, error: "Selected doctor is no longer available." }, 409);
+
+    const available = await getSlots(env, doctorId, date);
+    if (!available.includes(hour)) {
+      return json({ ok: false, code: "SLOT_TAKEN", error: "That time is no longer available. Please choose another slot." }, 409);
+    }
+
+    let patient = await env.DB.prepare("SELECT id FROM patients WHERE phone = ?").bind(phone).first();
+    let patientId;
+    if (patient) {
+      patientId = patient.id;
+      await env.DB.prepare("UPDATE patients SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(name, patientId).run();
+    } else {
+      const insertedPatient = await env.DB.prepare("INSERT INTO patients (name, phone) VALUES (?, ?)").bind(name, phone).run();
+      patientId = insertedPatient.meta.last_row_id;
+    }
+
+    const time = String(hour).padStart(2, "0") + ":00";
+    const treatment = typeof body.treatment === "string" ? body.treatment.trim().slice(0, 500) : null;
+    const inserted = await env.DB.prepare(
+      "INSERT INTO appointments (doctor_id, patient_id, date, time, treatment, status, source, booking_channel, external_booking_id) VALUES (?, ?, ?, ?, ?, 'pending', 'website', 'whatsapp', ?)"
+    ).bind(doctorId, patientId, date, time, treatment || null, externalId).run();
+
+    const appointmentId = inserted.meta.last_row_id;
+    const driveSync = syncPatientToDrive(env, patientId);
+    if (waitUntil) waitUntil(driveSync); else await driveSync;
+    const push = notifyClinicStaff(env, {
+      title: "New WhatsApp appointment request",
+      body: "A WhatsApp appointment request is waiting for review in Clinic Desk.",
+      tag: "appointment-request-" + appointmentId,
+      url: "/admin/index.html"
+    });
+    if (waitUntil) waitUntil(push); else await push;
+
+    return json({
+      ok: true,
+      duplicate: false,
+      appointment: {
+        id: appointmentId, patient_id: patientId, doctor_id: doctorId,
+        date, time, status: "pending", booking_channel: "whatsapp"
+      }
+    }, 201);
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (message.includes("uq_active_slot") || message.includes("UNIQUE constraint failed")) {
+      return json({ ok: false, code: "SLOT_TAKEN", error: "That time was just booked. Please choose another slot." }, 409);
+    }
+    console.error("[agent/booking] request failed:", message);
+    return json({ ok: false, error: "Appointment request could not be processed." }, 500);
+  }
+}
