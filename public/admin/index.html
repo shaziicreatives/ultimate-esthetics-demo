@@ -516,8 +516,21 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
       if (response.ok && data.success === true) {
         try { localStorage.removeItem('ue_login_locked_until'); } catch (_) {}
         password.value = '';
-        button.textContent = 'Opening clinic…';
-        window.location.reload();
+        window.__ueLoginState = { username: data.username, role: data.role, auth_method: data.auth_method || '' };
+        try {
+          state.loginMethod = data.auth_method || '';
+          state.currentUser = { username: data.username, role: data.role };
+          if (typeof beepCtx !== 'undefined' && beepCtx && beepCtx.state === 'suspended') beepCtx.resume();
+          const loaded = await boot(true);
+          if (loaded) {
+            if (typeof announceLoginSuccess === 'function') announceLoginSuccess();
+            return;
+          }
+          username.focus();
+        } catch (_) {
+          error.textContent = 'Credentials were accepted, but the clinic session could not be opened. Please try again.';
+          error.hidden = false;
+        }
         return;
       }
       if (response.status === 423 || data.locked) {
