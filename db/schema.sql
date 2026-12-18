@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   source TEXT NOT NULL DEFAULT 'website' CHECK (source IN ('website', 'manual')),
   booking_channel TEXT NOT NULL DEFAULT 'website' CHECK (booking_channel IN ('website', 'whatsapp', 'manual')),
   external_booking_id TEXT,
+  whatsapp_transcript TEXT,
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   follow_up_date TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
