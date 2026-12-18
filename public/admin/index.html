@@ -941,19 +941,19 @@ function showDriveOAuthResult(){
 /* Preview uses its own isolated D1 database. Never seed it from production. */
 async function boot(afterLogin = false) {
   try {
-    // Render immediately and fetch the account identity alongside dashboard data.
-    // This removes the previous duplicate appointments request from every sign-in.
+    // Verify the newly issued HttpOnly cookie before requesting any protected dashboard data.
+    // Do not trust the username returned by /login as proof that the browser retained its session.
     showApp();
-    const [identity] = await Promise.all([
-      (afterLogin && state.currentUser) ? null : fetchGetWithRetry('/api/admin/me', { credentials: 'same-origin', cache: 'no-store' }),
-      loadData(true)
-    ]);
-    if (identity && identity.ok) {
-      const who = await identity.json();
-      state.currentUser = who.user || null;
-      state.loginMethod = who.auth_method || '';
+    const identity = await fetchGetWithRetry('/api/admin/me', { credentials: 'same-origin', cache: 'no-store' });
+    if (!identity.ok) {
+      if (identity.status === 401) throw new Error('The login was accepted, but the browser did not send a valid session cookie. Please use the Preview URL directly and allow site cookies.');
+      throw new Error('Session verification failed (' + identity.status + '). Please try again.');
     }
+    const who = await identity.json();
+    state.currentUser = who.user || null;
+    state.loginMethod = who.auth_method || '';
     if (!state.currentUser) throw new Error('unauthorized');
+    await loadData(true);
     document.body.classList.add('ue-authenticated');
     window.dispatchEvent(new Event('ue:clinic-authenticated'));
     render();
