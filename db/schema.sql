@@ -123,6 +123,8 @@ CREATE TABLE IF NOT EXISTS appointments (
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'confirmed', 'done', 'cancelled', 'rejected', 'no_show')),
   source TEXT NOT NULL DEFAULT 'website' CHECK (source IN ('website', 'manual')),
+  booking_channel TEXT NOT NULL DEFAULT 'website' CHECK (booking_channel IN ('website', 'whatsapp', 'manual')),
+  external_booking_id TEXT,
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   follow_up_date TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -134,6 +136,10 @@ CREATE TABLE IF NOT EXISTS appointments (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_slot
   ON appointments (doctor_id, date, time)
   WHERE status NOT IN ('cancelled', 'rejected', 'no_show');
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_appointments_external_booking_id
+  ON appointments (external_booking_id)
+  WHERE external_booking_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_appt_date ON appointments (date);
 CREATE INDEX IF NOT EXISTS idx_appt_status ON appointments (status);
