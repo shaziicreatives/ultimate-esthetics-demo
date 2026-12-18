@@ -482,6 +482,54 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
     </form>
   </div>
 </div>
+<script>
+/* Independent login handler: keep sign-in functional even if a later admin
+   dashboard script fails before registering its own submit listener. */
+(() => {
+  const form = document.getElementById('loginForm');
+  if (!form || form.dataset.loginFallbackBound === '1') return;
+  form.dataset.loginFallbackBound = '1';
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const username = document.getElementById('uName');
+    const password = document.getElementById('uPass');
+    const button = document.getElementById('loginBtn');
+    const error = document.getElementById('loginErr');
+    if (!username || !password || !button || !error || button.hidden) return;
+    if (!form.reportValidity()) return;
+    error.hidden = true;
+    button.disabled = true;
+    button.textContent = 'Verifying…';
+    try {
+      const response = await fetch('/api/admin/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({ username: username.value.trim(), password: password.value })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success !== true) {
+        error.textContent = data.error || (response.status === 423
+          ? 'Account temporarily locked. Please try again later.'
+          : 'Sign-in failed. Please check the credentials and try again.');
+        error.hidden = false;
+        button.disabled = false;
+        button.textContent = 'Sign In';
+        return;
+      }
+      password.value = '';
+      window.location.replace('/admin/');
+    } catch (err) {
+      error.textContent = 'Unable to contact the login service. Please try again.';
+      error.hidden = false;
+      button.disabled = false;
+      button.textContent = 'Sign In';
+    }
+  }, true);
+})();
+</script>
 
 <div id="appView">
   <div class="app">
