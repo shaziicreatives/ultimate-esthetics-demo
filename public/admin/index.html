@@ -527,8 +527,11 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
             return;
           }
           username.focus();
-        } catch (_) {
-          error.textContent = 'Credentials were accepted, but the clinic session could not be opened. Please try again.';
+        } catch (loginError) {
+          const safeMessage = loginError && typeof loginError.message === 'string'
+            ? loginError.message.slice(0, 220)
+            : 'Unknown login handoff error';
+          error.textContent = 'Login handoff error: ' + safeMessage;
           error.hidden = false;
         }
         return;
