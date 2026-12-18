@@ -45,7 +45,7 @@ export async function onRequestPatch(context) {
             return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
         }
 
-        const { id, status, check_in } = await request.json();
+        const { id, status, check_in, date, time, doctor_id } = await request.json();
         if (id && typeof check_in === 'boolean') {
             const beforeCheck = await env.DB.prepare("SELECT id,status FROM appointments WHERE id=?").bind(id).first();
             if (!beforeCheck) return new Response(JSON.stringify({error:"Appointment not found"}),{status:404,headers:{"Content-Type":"application/json"}});
@@ -68,6 +68,46 @@ export async function onRequestPatch(context) {
             }
             return new Response(JSON.stringify({success:true,checked_in:check_in}),{headers:{"Content-Type":"application/json"}});
         }
+        if (id && (date !== undefined || time !== undefined || doctor_id !== undefined)) {
+            if (typeof date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||
+                typeof time !== "string" || !/^(1[1-9]):00$/.test(time)) {
+                return new Response(JSON.stringify({ error: "Choose a valid future date and a clinic time between 11:00 AM and 07:00 PM." }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+            }
+            const scheduled = new Date(date + "T" + time + ":00+05:00");
+            if (!Number.isFinite(scheduled.getTime()) || scheduled.getTime() <= Date.now()) {
+                return new Response(JSON.stringify({ error: "The new appointment time must be in the future." }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+            }
+            const beforeMove = await env.DB.prepare("SELECT status, patient_id, doctor_id FROM appointments WHERE id = ?").bind(id).first();
+            if (!beforeMove) return new Response(JSON.stringify({ error: "Appointment not found." }), { status: 404, headers: { "Content-Type": "application/json" } });
+            if (!["pending", "confirmed"].includes(beforeMove.status)) {
+                return new Response(JSON.stringify({ error: "Only pending or confirmed appointments can be rescheduled." }), { status: 409, headers: { "Content-Type": "application/json" } });
+            }
+            const targetDoctorId = doctor_id === undefined ? Number(beforeMove.doctor_id) : Number(doctor_id);
+            if (!Number.isSafeInteger(targetDoctorId) || targetDoctorId < 1) {
+                return new Response(JSON.stringify({ error: "Select a valid doctor." }), { status: 400, headers: { "Content-Type": "application/json" } });
+            }
+            const activeDoctor = await env.DB.prepare("SELECT id FROM doctors WHERE id = ? AND is_active = 1").bind(targetDoctorId).first();
+            if (!activeDoctor) return new Response(JSON.stringify({ error: "Selected doctor is not available." }), { status: 409, headers: { "Content-Type": "application/json" } });
+            await env.DB.prepare(
+                "UPDATE appointments SET doctor_id = ?, date = ?, time = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            ).bind(targetDoctorId, date, time, id).run();
+            const driveSync = syncPatientToDrive(env, beforeMove.patient_id);
+            if (context.waitUntil) context.waitUntil(driveSync); else await driveSync;
+            await env.DB.prepare(
+                "INSERT INTO activity_log (user_id, username, action, entity, entity_id, details, ip) VALUES (?, ?, 'appointment_rescheduled', 'appointment', ?, ?, ?)"
+            ).bind(session.user_id, session.username, id, "Rescheduled to " + date + " " + time, request.headers.get("CF-Connecting-IP") || "").run();
+            const push = notifyClinicStaff(env, {
+                title: "Appointment rescheduled",
+                body: "An appointment was moved in Clinic Desk.",
+                tag: "appointment-rescheduled-" + id,
+                url: "/admin/index.html"
+            });
+            if (context.waitUntil) context.waitUntil(push); else await push;
+            return new Response(JSON.stringify({ success: true, id, date, time, doctor_id: targetDoctorId }), {
+                headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+            });
+        }
+
         const validStatuses = ['pending', 'confirmed', 'done', 'cancelled', 'rejected', 'no_show'];
         if (!id || !validStatuses.includes(status)) {
             return new Response(JSON.stringify({ error: "Invalid parameters" }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
