@@ -19,11 +19,15 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
-function authorized(request, env) {
-  const secret = String(env.WHATSAPP_BOOKING_CONNECTOR_TOKEN || "");
+const CONNECTOR_TOKEN_SHA256 = "fe73e17d13138de84522ff6c438ccaca2f3b63d010e65ac62eccd31426fde57a";
+
+async function authorized(request) {
   const header = request.headers.get("Authorization") || "";
   const supplied = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  return secret.length >= 32 && supplied.length >= 32 && safeEqual(secret, supplied);
+  if (supplied.length < 32 || supplied.length > 256) return false;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(supplied));
+  const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return safeEqual(CONNECTOR_TOKEN_SHA256, hash);
 }
 
 function clinicDate() {
@@ -63,7 +67,7 @@ async function getSlots(env, doctorId, date) {
 }
 
 export async function onRequestPost({ request, env, waitUntil }) {
-  if (!authorized(request, env)) return json({ ok: false, error: "Unauthorized connector request." }, 401);
+  if (!(await authorized(request))) return json({ ok: false, error: "Unauthorized connector request." }, 401);
   if (!env.DB) return json({ ok: false, error: "Clinic database is unavailable." }, 503);
 
   let body;
