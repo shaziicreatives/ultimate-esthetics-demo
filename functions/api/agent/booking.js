@@ -145,9 +145,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
     const time = String(hour).padStart(2, "0") + ":00";
     const treatment = typeof body.treatment === "string" ? body.treatment.trim().slice(0, 500) : null;
+    const transcript = typeof body.conversation_transcript === "string" ? body.conversation_transcript.trim().slice(-8000) : null;
     const inserted = await env.DB.prepare(
-      "INSERT INTO appointments (doctor_id, patient_id, date, time, treatment, status, source, booking_channel, external_booking_id) VALUES (?, ?, ?, ?, ?, 'pending', 'website', 'whatsapp', ?)"
-    ).bind(doctorId, patientId, date, time, treatment || null, externalId).run();
+      "INSERT INTO appointments (doctor_id, patient_id, date, time, treatment, status, source, booking_channel, external_booking_id, whatsapp_transcript) VALUES (?, ?, ?, ?, ?, 'pending', 'website', 'whatsapp', ?, ?)"
+    ).bind(doctorId, patientId, date, time, treatment || null, externalId, transcript).run();
 
     const appointmentId = inserted.meta.last_row_id;
     const driveSync = syncPatientToDrive(env, patientId);
