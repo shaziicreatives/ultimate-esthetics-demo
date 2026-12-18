@@ -802,6 +802,25 @@ async function setStatus(id, status, msg) {
   }
 }
 
+async function rescheduleAppointment(id) {
+  const appointment = state.appts.find(a => Number(a.id) === Number(id));
+  if (!appointment) return;
+  const nextDate = window.prompt('New appointment date (YYYY-MM-DD):', appointment.date);
+  if (nextDate === null) return;
+  const nextTime = window.prompt('New time (24-hour format, 11:00 to 19:00):', appointment.time);
+  if (nextTime === null) return;
+  const r = await api('/api/admin/appointments', {
+    method: 'PATCH',
+    body: { id, date: nextDate.trim(), time: nextTime.trim() }
+  });
+  if (r.ok) {
+    toast('Appointment rescheduled successfully.');
+    await loadData();
+  } else {
+    toast(r.data.error || 'Could not reschedule this appointment.');
+  }
+}
+
 /* ---------- auth ---------- */
 function announceLoginSuccess() {
   toast('Login successful. Welcome to Ultimate Esthetics.');
@@ -985,7 +1004,7 @@ function viewRequests() {
   const when = a => '<div><b class="num">' + t12(a.time) + '</b><div class="hint">' + wday(a.date) + ', ' + nice(a.date) + '</div></div>';
   const body = list.length ? list.map(a => {
     if (state.tab === 'pending') return '<div class="req-item">' + left(a) + when(a) + '<div class="btns"><button class="btn pri sm" data-act="accept" data-id="' + a.id + '">Accept</button><a class="btn sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', regarding your appointment request for ' + nice(a.date) + ' at ' + t12(a.time) + ', we can offer an alternative time. Would that work for you?') + '">Offer other time</a><button class="btn bad sm" data-act="reject" data-id="' + a.id + '">Reject</button></div></div>';
-    if (state.tab === 'accepted') return '<div class="req-item">' + left(a) + when(a) + '<div class="btns"><a class="btn wa sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', your appointment is confirmed for ' + wday(a.date) + ', ' + nice(a.date) + ' at ' + t12(a.time) + ' with ' + a.doc + '. Ultimate Esthetics.') + '">Send on WhatsApp</a><button class="btn bad sm" data-act="cancel" data-id="' + a.id + '">Cancel</button></div></div>';
+    if (state.tab === 'accepted') return '<div class="req-item">' + left(a) + when(a) + '<div class="btns"><button class="btn sm" data-act="reschedule" data-id="' + a.id + '">Reschedule</button><a class="btn wa sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', your appointment is confirmed for ' + wday(a.date) + ', ' + nice(a.date) + ' at ' + t12(a.time) + ' with ' + a.doc + '. Ultimate Esthetics.') + '">Send on WhatsApp</a><button class="btn bad sm" data-act="cancel" data-id="' + a.id + '">Cancel</button></div></div>';
     return '<div class="req-item">' + left(a) + '<div>' + stPill(a.status) + '<div class="hint" style="margin-top:6px">' + nice(a.date) + ' · ' + t12(a.time) + '</div></div><div class="btns"><a class="btn wa sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', unfortunately we cannot accommodate your requested time. Would you like us to offer another time? Ultimate Esthetics.') + '">Offer other time</a>' + (a.status==='rejected'&&!appointmentIsFuture(a)?'<span class="hint">Rejected · time passed</span>':'<button class="btn sm" data-act="restore" data-id="' + a.id + '">Move back</button>') + '</div></div>';
   }).join('') : '<div class="empty">Nothing to display here.</div>';
   return head('Requests', 'Website and WhatsApp appointment requests. Accepted appointments are added to the Patients list.', '') +
@@ -1542,6 +1561,7 @@ document.addEventListener('click', async e => {
     case 'closevisit': document.querySelector('#visitModal')?.remove(); break;
     case 'printinvoice': document.querySelector('#visitModal')?._printInvoice?.(); b.disabled=false; break;
     case 'accept': setStatus(id, 'confirmed', 'Appointment accepted. You can send the confirmation from Requests > Accepted.'); break;
+    case 'reschedule': b.disabled = false; await rescheduleAppointment(id); break;
     case 'reject': setStatus(id, 'rejected', 'Rejected.'); break;
     case 'cancel': setStatus(id, 'cancelled', 'Cancelled.'); break;
     case 'restore': state.tab = 'pending'; setStatus(id, 'pending', 'Moved back to pending.'); break;
