@@ -69,6 +69,8 @@ async function getSlots(env, doctorId, date) {
 export async function onRequestPost({ request, env, waitUntil }) {
   if (!(await authorized(request))) return json({ ok: false, error: "Unauthorized connector request." }, 401);
   if (!env.DB) return json({ ok: false, error: "Clinic database is unavailable." }, 503);
+  const connectorState = await env.DB.prepare("SELECT enabled FROM crm_integration_settings WHERE id = 1").first().catch(() => null);
+  if (Number(connectorState?.enabled || 0) !== 1) return json({ ok: false, error: "Clinic CRM connection is disabled." }, 403);
 
   let body;
   try {
