@@ -518,8 +518,8 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
         password.value = '';
         window.__ueLoginState = { username: data.username, role: data.role, auth_method: data.auth_method || '' };
         try {
-          state.loginMethod = data.auth_method || '';
-          state.currentUser = { username: data.username, role: data.role };
+          // The isolated login script must not access dashboard-local state.
+          // boot() verifies /api/admin/me and initializes the authenticated user.
           if (typeof beepCtx !== 'undefined' && beepCtx && beepCtx.state === 'suspended') beepCtx.resume();
           const loaded = await boot(true);
           if (loaded) {
