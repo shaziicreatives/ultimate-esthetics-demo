@@ -565,8 +565,8 @@ const toast = m => { toastEl.textContent = m; toastEl.hidden = false; clearTimeo
 
 /* ---------- state ---------- */
 const securityShowAll = { logins:false, activity:false, sessions:false };
-const state = { page: 'dashboard', currentUser: null, loginMethod: '', profile: null, profileUnlocked: false, securityDriveOpen:false, tab: 'pending', filter: 'all', patientDate: null, patientShowOverall: false, calendarMonth: todayStr().slice(0,7), histSel: null, histQ: '', appts: [], patients: [], doctors: [], visits: [], financialPatients: [], financialById:new Map(), overallPage:0, sig: '', driveAllowed:false, driveData:null, driveLoading:false, driveRootName:'Ultimate Esthetics Clinic', driveJobs:[], driveFolders:[], driveBackfill:{after_visit_id:0,after_patient_id:0,has_more:true}, historyLoaded:{} };
-const PAGES = [['dashboard', 'Dashboard'], ['requests', 'Requests'], ['today', 'Patients'], ['manual', 'Manual Patient'], ['history', 'Patient History'], ['security', 'Security']];
+const state = { crmConnection: { enabled: false, loading: true }, page: 'dashboard', currentUser: null, loginMethod: '', profile: null, profileUnlocked: false, securityDriveOpen:false, tab: 'pending', filter: 'all', patientDate: null, patientShowOverall: false, calendarMonth: todayStr().slice(0,7), histSel: null, histQ: '', appts: [], patients: [], doctors: [], visits: [], financialPatients: [], financialById:new Map(), overallPage:0, sig: '', driveAllowed:false, driveData:null, driveLoading:false, driveRootName:'Ultimate Esthetics Clinic', driveJobs:[], driveFolders:[], driveBackfill:{after_visit_id:0,after_patient_id:0,has_more:true}, historyLoaded:{} };
+const PAGES = [['dashboard', 'Dashboard'], ['requests', 'Requests'], ['today', 'Patients'], ['manual', 'Manual Patient'], ['history', 'Patient History'], ['security', 'Security'], ['crm', 'CRM Connection']];
 
 /* ---------- api ---------- */
 // Cloudflare Pages can briefly fail a cold first GET while an edge isolate starts.
@@ -1193,7 +1193,9 @@ function viewProfile() {
 }
 
 
-const VIEWS = { profile: viewProfile, dashboard: viewDashboard, requests: viewRequests, today: viewToday, manual: viewManual, history: viewHistory, security: viewSecurity, drive: viewDrive };
+async function loadCrmConnection(){state.crmConnection.loading=true;try{const r=await api('/api/admin/crm-connection');if(!r.ok)throw new Error(r.data.error||'Could not load CRM connection.');state.crmConnection={enabled:!!r.data.enabled,loading:false};}catch(e){state.crmConnection={...(state.crmConnection||{}),loading:false,error:e.message};}if(state.page==='crm')render();}
+function viewCrmConnection(){const c=state.crmConnection||{};const enabled=!!c.enabled;return '<section class="page-head"><div><h1>CRM Connection</h1><p>Manage the secure connection between Clinic Desk and your WhatsApp CRM.</p></div><span class="pill '+(enabled?'ok':'bad')+'">'+(enabled?'Link enabled':'Disconnected')+'</span></section><div class="two-col"><section class="card"><div class="card-head"><h2>WhatsApp CRM</h2><span class="pill '+(enabled?'ok':'bad')+'">'+(enabled?'Enabled':'Not connected')+'</span></div><p class="muted" style="margin-bottom:14px">Open your CRM workspace from here. When the clinic connection is disabled, the CRM cannot create WhatsApp appointments in this clinic dashboard.</p><div class="actions"><a class="btn" href="https://shazii-crm-preview.shaziicreatives.workers.dev" target="_blank" rel="noopener noreferrer">Open CRM workspace ↗</a><button class="btn '+(enabled?'bad':'pri')+'" type="button" data-crm-toggle="'+(enabled?'off':'on')+'" '+(c.loading?'disabled':'')+'>'+(c.loading?'Checking…':enabled?'Disconnect CRM':'Enable CRM connection')+'</button></div><p class="hint" style="margin-top:14px">'+(c.error?esc(c.error):enabled?'Clinic booking connector is enabled.':'Clinic booking connector is currently disabled.')+'</p></section><section class="card"><div class="card-head"><h2>Connection checklist</h2><span class="pill warn">Setup pending</span></div><ul style="padding-left:18px;display:grid;gap:8px;color:var(--muted)"><li>CRM workspace link is available.</li><li>WhatsApp Cloud API number is not connected yet.</li><li>CRM server credentials and clinic account authorization still need final verification.</li><li>After setup, test a WhatsApp appointment and confirm it appears under Requests.</li></ul></section></div>';}
+\nconst VIEWS = { profile: viewProfile, dashboard: viewDashboard, requests: viewRequests, today: viewToday, manual: viewManual, history: viewHistory, security: viewSecurity, drive: viewDrive, crm: viewCrmConnection };
 
 const INVOICE_TREATMENTS=['Hair transplant','Hair PRP','Hair exosomes','PRGF (3 sessions)','Hydrafacial','PRP & microneedling','Dermapen microneedling','Acne & scar treatment','Skin whitening','Laser treatment','Glow drip'];
 function procedureSelectOptions(selected){const values=[...INVOICE_TREATMENTS];if(selected&&!values.some(x=>x.toLowerCase()===String(selected).toLowerCase()))values.unshift(String(selected));return '<option value="">Select treatment</option>'+values.map(x=>'<option value="'+esc(x)+'"'+(x.toLowerCase()===String(selected||'').toLowerCase()?' selected':'')+'>'+esc(x)+'</option>').join('');}
@@ -1398,7 +1400,7 @@ function renderSignedInIdentity() {
   label.textContent = 'Logged in: ' + username + method;
 }
 function render() { $('#view').innerHTML = (VIEWS[state.page] || viewDashboard)(); renderNav(); renderSignedInIdentity(); }
-function go(p) { state.page = p; if(p==='profile'){state.profileUnlocked=false;state.profile=null;} render(); if(p==='security') loadSecurity(); if(p==='history'&&state.histSel)loadHistoryForPatient(state.histSel); window.scrollTo(0, 0); }
+function go(p) { state.page = p; if(p==='crm') loadCrmConnection(); if(p==='profile'){state.profileUnlocked=false;state.profile=null;} render(); if(p==='security') loadSecurity(); if(p==='history'&&state.histSel)loadHistoryForPatient(state.histSel); window.scrollTo(0, 0); }
 
 
 async function runDriveBackfill(showToast=true){
