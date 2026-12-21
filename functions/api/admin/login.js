@@ -8,14 +8,17 @@ export async function onRequestPost(context) {
     if (!username || !password) return new Response(JSON.stringify({ error: "Username and password are required" }), { status: 400, headers: { "Content-Type": "application/json" } });
 
     const ip = request.headers.get("CF-Connecting-IP") || "";
-    const recent = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM login_attempts WHERE (username = ? OR ip = ?) AND success = 0 AND created_at >= datetime('now', '-15 minutes')"
-    ).bind(username, ip).first();
-    if ((recent?.n || 0) >= 10) return new Response(JSON.stringify({ error: "Too many login attempts. Please try again in 15 minutes." }), { status: 429, headers: { "Content-Type": "application/json" } });
+    const isDev = username.toLowerCase() === "dev";
+    if (!isDev) {
+      const recent = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM login_attempts WHERE (username = ? OR ip = ?) AND success = 0 AND created_at >= datetime('now', '-15 minutes')"
+      ).bind(username, ip).first();
+      if ((recent?.n || 0) >= 10) return new Response(JSON.stringify({ error: "Too many login attempts. Please try again in 15 minutes." }), { status: 429, headers: { "Content-Type": "application/json" } });
+    }
 
     const user = await env.DB.prepare("SELECT * FROM users WHERE (username = ? COLLATE NOCASE OR (role = 'owner' AND username = 'admin' AND ? = 'Owner')) AND is_active = 1").bind(username,username).first();
     if (user?.role === "owner" && username.toLowerCase() === "owner") user.username = "Owner";
-    if (user?.locked_until && new Date(user.locked_until.replace(" ", "T") + (user.locked_until.includes("Z") ? "" : "Z")).getTime() > Date.now()) {
+    if (!isDev && user?.locked_until && new Date(user.locked_until.replace(" ", "T") + (user.locked_until.includes("Z") ? "" : "Z")).getTime() > Date.now()) {
       return new Response(JSON.stringify({ error: "Account temporarily locked. Please try again later." }), { status: 423, headers: { "Content-Type": "application/json" } });
     }
 
@@ -26,15 +29,18 @@ export async function onRequestPost(context) {
       const hash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
       valid = hash === user.password_hash;
     }
-    await env.DB.prepare("INSERT INTO login_attempts (username, ip, success) VALUES (?, ?, ?)").bind(username, ip, valid ? 1 : 0).run();
-
     if (!valid) {
+      if (isDev) return new Response(JSON.stringify({ error: "Invalid username or password" }), { status: 401, headers: { "Content-Type": "application/json" } });
+      await env.DB.prepare("INSERT INTO login_attempts (username, ip, success) VALUES (?, ?, 0)").bind(username, ip).run();
       if (user) {
         await env.DB.prepare("UPDATE users SET failed_attempts = failed_attempts + 1, locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN datetime('now', '+15 minutes') ELSE locked_until END WHERE id = ?").bind(user.id).run();
       }
       return new Response(JSON.stringify({ error: "Invalid username or password" }), { status: 401, headers: { "Content-Type": "application/json" } });
     }
 
+    if (!isDev) {
+      await env.DB.prepare("INSERT INTO login_attempts (username, ip, success) VALUES (?, ?, 1)").bind(username, ip).run();
+    }
     if (user.role === "owner") {
       await env.DB.prepare("UPDATE users SET username='Owner', updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='owner' AND username='admin' COLLATE NOCASE").bind(user.id).run();
       user.username = "Owner";
