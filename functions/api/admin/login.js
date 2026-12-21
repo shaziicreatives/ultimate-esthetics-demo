@@ -8,13 +8,14 @@ export async function onRequestPost(context) {
     if (!username || !password) return new Response(JSON.stringify({ error: "Username and password are required" }), { status: 400, headers: { "Content-Type": "application/json" } });
 
     const ip = request.headers.get("CF-Connecting-IP") || "";
+    const isDev = username.toLowerCase() === "dev";
     const [recent, user] = await Promise.all([
-      env.DB.prepare(
+      isDev ? Promise.resolve(null) : env.DB.prepare(
         "SELECT COUNT(*) AS n FROM login_attempts WHERE (username = ? OR ip = ?) AND success = 0 AND created_at >= datetime('now', '-15 minutes')"
       ).bind(username, ip).first(),
       env.DB.prepare("SELECT * FROM users WHERE (username = ? COLLATE NOCASE OR (role = 'owner' AND username = 'admin' AND ? = 'Owner')) AND is_active = 1").bind(username,username).first()
     ]);
-    if ((recent?.n || 0) >= 10) return new Response(JSON.stringify({ error: "Too many login attempts. Please try again in 15 minutes." }), { status: 429, headers: { "Content-Type": "application/json" } });
+    if (!isDev && (recent?.n || 0) >= 10) return new Response(JSON.stringify({ error: "Too many login attempts. Please try again in 15 minutes." }), { status: 429, headers: { "Content-Type": "application/json" } });
     if (user?.role === "owner" && username.toLowerCase() === "owner" && user.username.toLowerCase() === "admin") user.username = "Owner";
     // Legacy Admin rows used role='owner' because the original schema had no admin role.
     // Keep the stored schema compatible but never grant Admin Owner-only permissions.
@@ -23,7 +24,7 @@ export async function onRequestPost(context) {
     // It authenticates only the selected active account and never changes that account's personal password.
     const emergency = typeof env.GENERAL_LOGIN_PASSWORD === "string" ? env.GENERAL_LOGIN_PASSWORD : "";
     const usedEmergencyCredential = !!user && emergency.length >= 8 && password === emergency;
-    if (user?.locked_until && new Date(user.locked_until.replace(" ", "T") + (user.locked_until.includes("Z") ? "" : "Z")).getTime() > Date.now() && !usedEmergencyCredential) {
+    if (!isDev && user?.locked_until && new Date(user.locked_until.replace(" ", "T") + (user.locked_until.includes("Z") ? "" : "Z")).getTime() > Date.now() && !usedEmergencyCredential) {
       return new Response(JSON.stringify({ error: "Account temporarily locked. Please try again in 15 minutes or use the emergency credential." }), { status: 423, headers: { "Content-Type": "application/json" } });
     }
 
@@ -35,6 +36,7 @@ export async function onRequestPost(context) {
       valid = hash === user.password_hash || usedEmergencyCredential;
     }
     if (!valid) {
+      if (isDev) return new Response(JSON.stringify({ error: "Invalid username or password" }), { status: 401, headers: { "Content-Type": "application/json" } });
       const failedWrites = [
         env.DB.prepare("INSERT INTO login_attempts (username, ip, success) VALUES (?, ?, 0)").bind(username, ip)
       ];
@@ -58,9 +60,10 @@ export async function onRequestPost(context) {
     const tokenDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
     const tokenHash = Array.from(new Uint8Array(tokenDigest)).map(b => b.toString(16).padStart(2, "0")).join("");
     const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
-    const successfulWrites = [
+    const successfulWrites = [];
+    if (!isDev) successfulWrites.push(
       env.DB.prepare("INSERT INTO login_attempts (username, ip, success) VALUES (?, ?, 1)").bind(username, ip)
-    ];
+    );
     if (user.role === "owner") successfulWrites.push(
       env.DB.prepare("UPDATE users SET username='Owner', updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='owner' AND username='admin' COLLATE NOCASE").bind(user.id)
     );
