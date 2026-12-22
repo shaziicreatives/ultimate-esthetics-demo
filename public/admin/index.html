@@ -536,7 +536,7 @@ body:not(.ue-authenticated) #ueAgentPanel{display:none!important}
         }
         return;
       }
-      if (response.status === 423 || data.locked) {
+      if (response.status === 423 || response.status === 429 || data.locked) {
         button.hidden = true;
         document.getElementById('forgotBtn').hidden = true;
         document.getElementById('contactDeveloperBtn').hidden = false;

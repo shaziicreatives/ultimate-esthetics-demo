@@ -11,7 +11,7 @@ export async function onRequestGet({ request, env }) {
     }
     const latestLogin = await env.DB.prepare(
       "SELECT details FROM activity_log WHERE user_id = ? AND action = 'login' ORDER BY id DESC LIMIT 1"
-    ).bind(user.id).first();
+    ).bind(user.user_id).first();
     const authMethod = String(latestLogin?.details || '').toLowerCase().includes('emergency credential')
       ? 'Developer password'
       : 'Personal password';
