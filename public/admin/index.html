@@ -360,7 +360,7 @@ button[disabled]{opacity:.5;cursor:not-allowed}
       <div class="field"><label for="uName">Username</label><input class="inp" id="uName" type="text" required placeholder="Enter username" autocomplete="username"></div>
       <div class="field"><label for="uPass">Password</label><input class="inp" id="uPass" type="password" required placeholder="Enter password" autocomplete="current-password"></div>
       <div id="loginErr" class="err" hidden></div>
-      <button class="btn pri" type="submit" id="loginBtn" style="width:100%;margin-top:4px">Sign In</button><button class="btn" type="button" id="forgotBtn" style="width:100%">Forgot password? Email reset link</button>
+      <button class="btn pri" type="submit" id="loginBtn" style="width:100%;margin-top:4px">Sign In</button><button class="btn" type="button" id="forgotBtn" style="width:100%">Forgot password? Email reset link</button><a class="btn wa" id="contactDeveloperBtn" href="https://wa.me/923485138835?text=Hello%2C%20I%20am%20locked%20out%20of%20the%20Ultimate%20Esthetics%20admin%20panel.%20Please%20help%20me%20regain%20access." target="_blank" rel="noopener noreferrer" hidden style="width:100%">Contact Developer on WhatsApp</a>
     </form>
   </div>
 </div>
@@ -580,22 +580,42 @@ function showLogin() {
   $('#appView').style.display = 'none'; $('#loginView').style.display = 'flex';
 }
 function showApp() { $('#loginView').style.display = 'none'; $('#appView').style.display = 'block'; }
+function announceLoginSuccess() {
+  const message = 'Login successful. Welcome to Ultimate Esthetics.';
+  toast(message);
+  if (soundEnabled) {
+    beep();
+    try {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(message));
+      }
+    } catch (e) { }
+  }
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification('Ultimate Esthetics', { body: 'Login successful. Welcome to the Clinic Desk.' });
+    }
+  } catch (e) { }
+}
 async function boot() {
   try {
     const res = await fetch('/api/admin/appointments', { credentials: 'same-origin', cache: 'no-store' });
-    if (res.status === 401) { showLogin(); return; }
+    if (res.status === 401) { showLogin(); return false; }
     if (!res.ok) {
       showLogin();
       const err = $('#loginErr'); err.textContent = 'Server API error (' + res.status + '). Please check the deployment configuration.'; err.hidden = false;
-      return;
+      return false;
     }
     showApp();
     await loadData(true);
     updateSoundButton();
     if (!timer) timer = setInterval(() => loadData(false), 8000);
+    return true;
   } catch (e) {
     showLogin();
     const err = $('#loginErr'); err.textContent = 'Unable to connect to the server. The admin API is unavailable.'; err.hidden = false;
+    return false;
   }
 }
 $('#loginForm').addEventListener('submit', async e => {
@@ -604,9 +624,24 @@ $('#loginForm').addEventListener('submit', async e => {
   try {
     const res = await fetch('/api/admin/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#uName').value.trim(), password: $('#uPass').value }) });
     let d = {}; try { d = await res.json(); } catch (x) { }
-    if (res.ok && d.success !== false) { $('#uPass').value = ''; seenPendingIds = null; if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); if (beepCtx && beepCtx.state === 'suspended') beepCtx.resume(); await startSecurityAutoRefresh();
-boot(); }
-    else { err.textContent = d.error || 'Invalid username or password.'; err.hidden = false; }
+    if (res.ok && d.success !== false) {
+      $('#uPass').value = '';
+      seenPendingIds = null;
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+      if (beepCtx && beepCtx.state === 'suspended') beepCtx.resume();
+      await startSecurityAutoRefresh();
+      if (await boot()) announceLoginSuccess();
+    } else {
+      err.textContent = d.error || 'Invalid username or password.';
+      err.hidden = false;
+      if (res.status === 423 || res.status === 429 || d.locked) {
+        btn.hidden = true;
+        $('#forgotBtn').hidden = true;
+        $('#contactDeveloperBtn').hidden = false;
+        $('#uName').disabled = true;
+        $('#uPass').disabled = true;
+      }
+    }
   } catch (x) { err.textContent = 'Unable to connect to the server.'; err.hidden = false; }
   btn.disabled = false; btn.textContent = 'Sign In';
 });
