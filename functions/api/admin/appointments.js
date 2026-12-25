@@ -1,6 +1,27 @@
 import { getAdminSession } from "../../_shared/admin-session.js";
 import { notifyClinicStaff } from "../../_shared/web-push.js";
 import { syncPatientToDrive } from "../../_shared/google-drive-sync.js";
+
+async function notifyCrmDecision(env, appointmentId, status) {
+    const token = String(env.CRM_DECISION_WEBHOOK_TOKEN || "").trim();
+    const url = String(env.CRM_DECISION_WEBHOOK_URL || "https://shazii-crm-preview.shaziicreatives.workers.dev/api/integrations/ultimate-esthetics/decision").trim();
+    if (token.length < 32) return { sent: false, error: "CRM decision webhook token is not configured." };
+    try {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ clinic_appointment_id: String(appointmentId), status }),
+            signal: AbortSignal.timeout(10000)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok !== true) {
+            return { sent: false, error: String(data.error || "CRM WhatsApp notification failed.").slice(0, 240) };
+        }
+        return { sent: true, already_sent: data.already_sent === true };
+    } catch (error) {
+        return { sent: false, error: String(error?.message || "CRM notification unavailable.").slice(0, 240) };
+    }
+}
 export async function onRequestGet(context) {
     try {
         const { env, request } = context;
@@ -148,7 +169,16 @@ export async function onRequestPatch(context) {
             if(context.waitUntil)context.waitUntil(push);else await push;
         }
 
-        return new Response(JSON.stringify({ success: true, changes: updated.meta?.changes || 0 }), {
+        let whatsappNotification = null;
+        if (status === "confirmed" || status === "rejected") {
+            whatsappNotification = await notifyCrmDecision(env, id, status);
+        }
+
+        return new Response(JSON.stringify({
+            success: true,
+            changes: updated.meta?.changes || 0,
+            whatsapp_notification: whatsappNotification
+        }), {
             headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
         });
     } catch (err) {
