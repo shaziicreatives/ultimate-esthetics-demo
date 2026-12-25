@@ -867,9 +867,9 @@ async function loadDoctors() {
   state.doctors = list;
 }
 
-async function setStatus(id, status, msg) {
+async function setStatus(id, status, msg, doctorId) {
   try {
-    const r = await api('/api/admin/appointments', { method: 'PATCH', body: { id, status } });
+    const r = await api('/api/admin/appointments', { method: 'PATCH', body: { id, status, doctor_id: doctorId } });
     if (r.ok) { toast(msg || 'Updated'); await loadData(); }
     else { toast(r.data.error || 'Update failed (' + r.status + ')'); render(); }
   } catch (e) {
@@ -1060,7 +1060,7 @@ function viewRequests() {
   const left = a => '<div class="who"><div class="avatar">' + initials(a.name) + '</div><div><b>' + esc(a.name) + '</b><small class="num">' + esc(prettyPhone(a.phone)) + '</small><div class="req-meta"><span class="chip">' + esc(procName(a)) + '</span><span class="chip">' + esc(a.doc) + '</span><span class="chip">Patient #' + a.pid + '</span>' + (a.channel === 'whatsapp' ? '<span class="chip">WhatsApp</span>' : a.source === 'manual' ? '<span class="chip">Manual</span>' : '<span class="chip">Website</span>') + '</div></div></div>';
   const when = a => '<div><b class="num">' + t12(a.time) + '</b><div class="hint">' + wday(a.date) + ', ' + nice(a.date) + '</div></div>';
   const body = list.length ? list.map(a => {
-    if (state.tab === 'pending') return '<div class="req-item">' + left(a) + when(a) + '<div class="btns"><button class="btn pri sm" data-act="accept" data-id="' + a.id + '">Accept</button>' + (a.channel === 'whatsapp' ? '<button class="btn sm" data-act="viewchat" data-id="' + a.id + '">View chat</button>' : '') + '<button class="btn sm" data-act="reschedule" data-id="' + a.id + '">Reschedule</button><a class="btn sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', regarding your appointment request for ' + nice(a.date) + ' at ' + t12(a.time) + ', we can offer an alternative time. Would that work for you?') + '">Offer other time</a><button class="btn bad sm" data-act="reject" data-id="' + a.id + '">Reject</button></div></div>';
+    if (state.tab === 'pending') return '<div class="req-item">' + left(a) + when(a) + '<div class="btns">' + (a.doc === 'Doctor not assigned' ? '<select class="inp" id="asg-' + a.id + '" aria-label="Doctor" style="width:auto"><option value="">Select doctor</option>' + state.doctors.map(d => '<option value="' + d.id + '">' + esc(d.name) + '</option>').join('') + '</select>' : '') + '<button class="btn pri sm" data-act="accept" data-id="' + a.id + '">Accept</button>' + (a.channel === 'whatsapp' ? '<button class="btn sm" data-act="viewchat" data-id="' + a.id + '">View chat</button>' : '') + '<button class="btn sm" data-act="reschedule" data-id="' + a.id + '">Reschedule</button><a class="btn sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', regarding your appointment request for ' + nice(a.date) + ' at ' + t12(a.time) + ', we can offer an alternative time. Would that work for you?') + '">Offer other time</a><button class="btn bad sm" data-act="reject" data-id="' + a.id + '">Reject</button></div></div>';
     if (state.tab === 'accepted') return '<div class="req-item">' + left(a) + when(a) + '<div class="btns">' + (a.channel === 'whatsapp' ? '<button class="btn sm" data-act="viewchat" data-id="' + a.id + '">View chat</button>' : '') + '<button class="btn sm" data-act="reschedule" data-id="' + a.id + '">Reschedule</button><a class="btn wa sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', your appointment is confirmed for ' + wday(a.date) + ', ' + nice(a.date) + ' at ' + t12(a.time) + ' with ' + a.doc + '. Ultimate Esthetics.') + '">Send on WhatsApp</a><button class="btn bad sm" data-act="cancel" data-id="' + a.id + '">Cancel</button></div></div>';
     return '<div class="req-item">' + left(a) + '<div>' + stPill(a.status) + '<div class="hint" style="margin-top:6px">' + nice(a.date) + ' · ' + t12(a.time) + '</div></div><div class="btns"><a class="btn wa sm" target="_blank" rel="noopener" href="' + waLink(a.phone, 'Hello ' + a.name + ', unfortunately we cannot accommodate your requested time. Would you like us to offer another time? Ultimate Esthetics.') + '">Offer other time</a>' + (a.status==='rejected'&&!appointmentIsFuture(a)?'<span class="hint">Rejected · time passed</span>':'<button class="btn sm" data-act="restore" data-id="' + a.id + '">Move back</button>') + '</div></div>';
   }).join('') : '<div class="empty">Nothing to display here.</div>';
@@ -1619,7 +1619,11 @@ document.addEventListener('click', async e => {
     case 'undo_checkin': await api('/api/admin/appointments',{method:'PATCH',body:{id,check_in:false}}).then(async r=>{if(r.ok){toast('Check-in reversed.');await loadData();}else toast(r.data.error||'Update failed');}); break;
     case 'closevisit': document.querySelector('#visitModal')?.remove(); break;
     case 'printinvoice': document.querySelector('#visitModal')?._printInvoice?.(); b.disabled=false; break;
-    case 'accept': setStatus(id, 'confirmed', 'Appointment accepted. You can send the confirmation from Requests > Accepted.'); break;
+    case 'accept': {
+      const pick = document.getElementById('asg-' + id);
+      if (pick && !pick.value) { b.disabled = false; toast('Select a doctor first.'); pick.focus(); break; }
+      setStatus(id, 'confirmed', 'Appointment accepted. You can send the confirmation from Requests > Accepted.', pick ? Number(pick.value) : undefined); break;
+    }
     case 'reschedule': b.disabled = false; await rescheduleAppointment(id); break;
     case 'viewchat': b.disabled = false; viewAppointmentChat(id); break;
     case 'reject': setStatus(id, 'rejected', 'Rejected.'); break;

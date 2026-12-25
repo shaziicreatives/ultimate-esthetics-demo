@@ -66,6 +66,33 @@ async function getSlots(env, doctorId, date) {
   return available;
 }
 
+// WhatsApp requests arrive without a doctor. They are parked on this hidden
+// (inactive) row until reception picks a doctor while accepting.
+const UNASSIGNED = "Doctor not assigned";
+
+async function unassignedDoctorId(env) {
+  const find = () => env.DB.prepare("SELECT id FROM doctors WHERE name = ? AND is_active = 0").bind(UNASSIGNED).first();
+  let row = await find();
+  if (!row) {
+    await env.DB.prepare("INSERT INTO doctors (name, title, is_active, sort_order) VALUES (?, 'Pending assignment', 0, 999)").bind(UNASSIGNED).run();
+    row = await find();
+  }
+  return row.id;
+}
+
+// An hour is open while fewer requests exist than there are active doctors.
+// One unassigned request per hour: the database allows one per doctor row.
+async function getClinicSlots(env, date) {
+  const holder = await unassignedDoctorId(env);
+  const doctors = await env.DB.prepare("SELECT COUNT(*) AS total FROM doctors WHERE is_active = 1").first();
+  const { results } = await env.DB.prepare(
+    "SELECT time, doctor_id FROM appointments WHERE date = ? AND status NOT IN ('cancelled', 'rejected', 'no_show')"
+  ).bind(date).all();
+  const open = await getSlots(env, holder, date);
+  return open.filter(hour =>
+    (results || []).filter(row => Number(String(row.time).slice(0, 2)) === hour).length < Number(doctors?.total || 0));
+}
+
 export async function onRequestPost({ request, env, waitUntil }) {
   if (!(await authorized(request))) return json({ ok: false, error: "Unauthorized connector request." }, 401);
   if (!env.DB) return json({ ok: false, error: "Clinic database is unavailable." }, 503);
@@ -89,6 +116,11 @@ export async function onRequestPost({ request, env, waitUntil }) {
       return json({ ok: true, doctors: results || [] });
     }
 
+    if (body.action === "slots" && body.doctor_id === undefined) {
+      if (!validDate(body.date)) return json({ ok: false, error: "A valid future date is required." }, 400);
+      return json({ ok: true, date: body.date, available_slots: await getClinicSlots(env, body.date) });
+    }
+
     if (body.action === "slots") {
       const doctorId = Number(body.doctor_id);
       if (!Number.isSafeInteger(doctorId) || doctorId < 1 || !validDate(body.date)) {
@@ -110,14 +142,15 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
     const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-    const doctorId = Number(body.doctor_id);
+    const assigned = body.doctor_id !== undefined;
+    let doctorId = assigned ? Number(body.doctor_id) : 0;
     const hour = Number(body.time);
     const date = body.date;
     const externalId = typeof body.external_booking_id === "string" ? body.external_booking_id.trim().slice(0, 120) : "";
 
-    if (!name || !validPhone(phone) || !Number.isSafeInteger(doctorId) || doctorId < 1 ||
+    if (!name || !validPhone(phone) || (assigned && (!Number.isSafeInteger(doctorId) || doctorId < 1)) ||
         !validDate(date) || !Number.isInteger(hour) || hour < 11 || hour > 19 || !externalId) {
-      return json({ ok: false, error: "Name, valid WhatsApp phone, doctor, future date, time and booking reference are required." }, 400);
+      return json({ ok: false, error: "Name, valid WhatsApp phone, future date, time and booking reference are required." }, 400);
     }
 
     const existingBooking = await env.DB.prepare(
@@ -125,12 +158,16 @@ export async function onRequestPost({ request, env, waitUntil }) {
     ).bind(externalId).first();
     if (existingBooking) return json({ ok: true, duplicate: true, appointment: existingBooking });
 
-    const doctor = await env.DB.prepare(
-      "SELECT id FROM doctors WHERE id = ? AND is_active = 1"
-    ).bind(doctorId).first();
-    if (!doctor) return json({ ok: false, error: "Selected doctor is no longer available." }, 409);
+    if (assigned) {
+      const doctor = await env.DB.prepare(
+        "SELECT id FROM doctors WHERE id = ? AND is_active = 1"
+      ).bind(doctorId).first();
+      if (!doctor) return json({ ok: false, error: "Selected doctor is no longer available." }, 409);
+    } else {
+      doctorId = await unassignedDoctorId(env);
+    }
 
-    const available = await getSlots(env, doctorId, date);
+    const available = assigned ? await getSlots(env, doctorId, date) : await getClinicSlots(env, date);
     if (!available.includes(hour)) {
       return json({ ok: false, code: "SLOT_TAKEN", error: "That time is no longer available. Please choose another slot." }, 409);
     }

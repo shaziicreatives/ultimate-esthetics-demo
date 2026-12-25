@@ -68,8 +68,8 @@ export async function onRequestPatch(context) {
             }
             return new Response(JSON.stringify({success:true,checked_in:check_in}),{headers:{"Content-Type":"application/json"}});
         }
-        if (id && (date !== undefined || time !== undefined || doctor_id !== undefined)) {
-            if (typeof date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) ||
+        if (id && (date !== undefined || time !== undefined || (doctor_id !== undefined && status === undefined))) {
+            if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
                 typeof time !== "string" || !/^(1[1-9]):00$/.test(time)) {
                 return new Response(JSON.stringify({ error: "Choose a valid future date and a clinic time between 11:00 AM and 07:00 PM." }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
             }
@@ -88,7 +88,7 @@ export async function onRequestPatch(context) {
                 return new Response(JSON.stringify({ error: "Select a valid doctor." }), { status: 400, headers: { "Content-Type": "application/json" } });
             }
             const activeDoctor = await env.DB.prepare("SELECT id FROM doctors WHERE id = ? AND is_active = 1").bind(targetDoctorId).first();
-            if (!activeDoctor) return new Response(JSON.stringify({ error: "Selected doctor is not available." }), { status: 409, headers: { "Content-Type": "application/json" } });
+            if (!activeDoctor && targetDoctorId !== Number(beforeMove.doctor_id)) return new Response(JSON.stringify({ error: "Selected doctor is not available." }), { status: 409, headers: { "Content-Type": "application/json" } });
             await env.DB.prepare(
                 "UPDATE appointments SET doctor_id = ?, date = ?, time = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
             ).bind(targetDoctorId, date, time, id).run();
@@ -114,7 +114,7 @@ export async function onRequestPatch(context) {
             return new Response(JSON.stringify({ error: "Invalid parameters" }), { status: 400, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
         }
 
-        const before = await env.DB.prepare("SELECT status, patient_id, date, time FROM appointments WHERE id = ?").bind(id).first();
+        const before = await env.DB.prepare("SELECT status, patient_id, doctor_id, date, time FROM appointments WHERE id = ?").bind(id).first();
         if (!before) return new Response(JSON.stringify({ error: "Appointment not found" }), { status: 404, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
         if (status === "pending" && before.status === "rejected") {
@@ -123,9 +123,18 @@ export async function onRequestPatch(context) {
                 return new Response(JSON.stringify({ error: "This appointment time has passed. Rejected appointments can only be moved back before their scheduled time." }), { status: 409, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
             }
         }
+        // A doctor can be chosen in the same step as accepting.
+        const doctorId = doctor_id === undefined ? Number(before.doctor_id) : Number(doctor_id);
+        if (doctor_id !== undefined || status === "confirmed" || status === "done") {
+            const doctor = await env.DB.prepare("SELECT id FROM doctors WHERE id = ? AND is_active = 1").bind(doctorId).first();
+            const unassigned = doctor ? null : await env.DB.prepare("SELECT id FROM doctors WHERE id = ? AND name = 'Doctor not assigned'").bind(doctorId).first();
+            if (unassigned || (doctor_id !== undefined && !doctor)) {
+                return new Response(JSON.stringify({ error: "Select a doctor first, then accept." }), { status: 409, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+            }
+        }
         const updated = await env.DB.prepare(
-            "UPDATE appointments SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-        ).bind(status, id).run();
+            "UPDATE appointments SET status = ?, doctor_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+        ).bind(status, doctorId, id).run();
         // Appointment status is part of the patient's Drive record.
         const driveSync = syncPatientToDrive(env, before.patient_id);
         if (context.waitUntil) context.waitUntil(driveSync); else await driveSync;
