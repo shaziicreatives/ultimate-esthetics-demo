@@ -730,20 +730,57 @@ function playAppointmentAlert() {
  } catch(e) {}
  vibrate([70,45,120,55,190]);
 }
+// Three loud beeps for a new request, then a soft beep until every waiting
+// request is accepted, rejected or rescheduled.
 let pendingAppointmentAlarmTimer=null;
 const activeAppointmentAlarms=new Set();
+const HANDLED_KEY='ue_alarm_handled';
+function handledAlarms(){try{return new Set(JSON.parse(localStorage.getItem(HANDLED_KEY)||'[]'));}catch(e){return new Set();}}
+function markAlarmHandled(id){
+ activeAppointmentAlarms.delete(String(id));
+ try{localStorage.setItem(HANDLED_KEY,JSON.stringify([...handledAlarms().add(String(id))].slice(-500)));}catch(e){}
+ if(activeAppointmentAlarms.size===0)stopPendingAppointmentAlarm();
+}
+function alarmAudio(){
+ beepCtx=beepCtx||(new (window.AudioContext||window.webkitAudioContext)());
+ if(beepCtx.state==='suspended')beepCtx.resume().then(showSoundHint).catch(()=>{});
+ return beepCtx;
+}
+function alarmTone(delay,frequency,volume,length){
+ try{
+  const ctx=alarmAudio();if(ctx.state!=='running')return;
+  const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+delay;
+  o.type='square';o.frequency.value=frequency;
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(volume,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+length);
+  o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+length+.02);
+ }catch(e){}
+}
+function loudAppointmentBeeps(){[0,.55,1.1].forEach(d=>alarmTone(d,988,.8,.4));vibrate([300,150,300,150,300]);}
+function showSoundHint(){
+ let hint=document.getElementById('alarmSoundHint');
+ const blocked=activeAppointmentAlarms.size>0&&(!beepCtx||beepCtx.state!=='running');
+ if(!blocked){if(hint)hint.remove();return;}
+ if(hint)return;
+ hint=document.createElement('button');hint.id='alarmSoundHint';hint.type='button';
+ hint.textContent='🔔 New request waiting. Tap to turn the alarm sound on';
+ hint.style.cssText='position:fixed;left:12px;right:12px;bottom:16px;z-index:9999;padding:14px;border:0;border-radius:12px;background:#b3261e;color:#fff;font-weight:700';
+ document.body.appendChild(hint);
+}
+// Browsers only play sound after the page has been touched once.
+['pointerdown','keydown','touchend'].forEach(type=>document.addEventListener(type,()=>{
+ try{const ctx=alarmAudio();if(ctx.state==='running')showSoundHint();else ctx.resume().then(()=>{showSoundHint();if(activeAppointmentAlarms.size)loudAppointmentBeeps();}).catch(()=>{});}catch(e){}
+},true));
 function startPendingAppointmentAlarm(){
+ loudAppointmentBeeps();showSoundHint();
  if(pendingAppointmentAlarmTimer!==null)return;
- // Strong, rapid opening burst; then repeat until every newly arrived request is handled.
- playAppointmentAlert();
  pendingAppointmentAlarmTimer=setInterval(()=>{
   if(activeAppointmentAlarms.size===0){stopPendingAppointmentAlarm();return;}
-  playAppointmentAlert();
- },4200);
+  alarmTone(0,740,.12,.18);showSoundHint();
+ },3000);
 }
 function stopPendingAppointmentAlarm(){
  if(pendingAppointmentAlarmTimer!==null){clearInterval(pendingAppointmentAlarmTimer);pendingAppointmentAlarmTimer=null;}
- activeAppointmentAlarms.clear();
+ activeAppointmentAlarms.clear();showSoundHint();
 }
 async function refreshNotificationAccessButton() {
   const b = $('#notificationAccessBtn');
@@ -821,7 +858,7 @@ function updateSoundButton() {
   if (b) b.textContent = 'Sound: ' + (soundEnabled ? 'ON' : 'OFF');
 }
 
-let seenPendingIds = null, timer = null, loadingData=false;
+let timer = null, loadingData=false;
 async function loadData(first) {
  if(loadingData)return;
  loadingData=true;
@@ -839,19 +876,18 @@ async function loadData(first) {
    did:a.doctor_id,doc:a.doctor_name||'',date:a.date||'',time:String(a.time||'').slice(0,5),
    proc:a.treatment||'',token:a.daily_token||null,status:a.checked_in_at&&a.status==='confirmed'?'in_room':(a.status==='noshow'?'no_show':a.status),source:a.source||'',channel:a.booking_channel||a.source||'website',transcript:a.whatsapp_transcript||'',fu:a.follow_up_date||''
   }));
-  const pendingIds=appts.filter(a=>a.status==='pending').map(a=>String(a.id));
+  // Requests already waiting when the page opens ring too; past dates do not.
+  const handled=handledAlarms();
+  const pendingIds=appts.filter(a=>a.status==='pending'&&a.date>=todayStr()&&!handled.has(String(a.id))).map(a=>String(a.id));
   const pendingNow=new Set(pendingIds);
-  if(seenPendingIds!==null){
-   const fresh=pendingIds.filter(id=>!seenPendingIds.has(id));
-   if(fresh.length){
-    fresh.forEach(id=>activeAppointmentAlarms.add(id));
-    startPendingAppointmentAlarm();
-    toast('NEW APPOINTMENT REQUEST — Accept or reject to stop the alarm.');
-   }
-  }
   for(const id of [...activeAppointmentAlarms]) if(!pendingNow.has(id)) activeAppointmentAlarms.delete(id);
+  const fresh=pendingIds.filter(id=>!activeAppointmentAlarms.has(id));
+  if(fresh.length){
+   fresh.forEach(id=>activeAppointmentAlarms.add(id));
+   startPendingAppointmentAlarm();
+   toast('NEW APPOINTMENT REQUEST. Accept, reject or reschedule to stop the alarm.');
+  }
   if(activeAppointmentAlarms.size===0) stopPendingAppointmentAlarm();
-  seenPendingIds=new Set(pendingIds);
   if(vr.ok){const cachedHistory=state.visits.filter(v=>state.historyLoaded[Number(v.patient_id)]);const combined=new Map((vr.data.visits||[]).concat(cachedHistory).map(v=>[Number(v.id),v]));state.visits=[...combined.values()];state.financialPatients=vr.data.patients||[];state.financialById=new Map(state.financialPatients.map(p=>[Number(p.id),p]));}
   const sig=JSON.stringify(appts)+JSON.stringify(vr.ok?(vr.data.visits||[]):[]),changed=sig!==state.sig;
   state.sig=sig;state.appts=appts;
@@ -927,6 +963,7 @@ async function rescheduleAppointment(id) {
     body: { id, date: nextDate.trim(), time: nextTime.trim() }
   });
   if (r.ok) {
+    markAlarmHandled(id);
     toast('Appointment rescheduled successfully.');
     await loadData();
   } else {
@@ -956,6 +993,7 @@ function announceLoginSuccess() {
 }
 function showLogin() {
   if (timer) { clearInterval(timer); timer = null; }
+  stopPendingAppointmentAlarm();
   document.body.classList.remove('ue-authenticated');
   window.dispatchEvent(new Event('ue:clinic-logged-out'));
   const agentPanel = $('#ueAgentPanel'), agentFab = $('#ueAgentFab');
@@ -995,7 +1033,7 @@ async function boot(afterLogin = false) {
     showDriveOAuthResult();
     updateSoundButton();
     refreshNotificationAccessButton().catch(() => {});
-    if (!timer) timer = setInterval(() => { if (!document.hidden) loadData(false); }, 15000);
+    if (!timer) timer = setInterval(() => { loadData(false); }, 8000);
     return true;
   } catch (e) {
     showLogin();
