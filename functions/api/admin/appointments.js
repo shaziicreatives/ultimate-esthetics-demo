@@ -10,7 +10,11 @@ async function notifyCrmDecision(env, appointmentId, status) {
         const response = await fetch(url, {
             method: "POST",
             headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json" },
-            body: JSON.stringify({ clinic_appointment_id: String(appointmentId), status }),
+            body: JSON.stringify({
+                clinic_appointment_id: String(appointmentId),
+                status,
+                ...(await env.DB.prepare("SELECT external_booking_id, date, time FROM appointments WHERE id = ?").bind(appointmentId).first().catch(() => null))
+            }),
             signal: AbortSignal.timeout(10000)
         });
         const data = await response.json().catch(() => ({}));

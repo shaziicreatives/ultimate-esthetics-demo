@@ -117,6 +117,16 @@ export async function onRequestPost({ request, env, waitUntil }) {
       return json({ ok: true, doctors: results || [] });
     }
 
+    // Lets the assistant tell a customer whether their own WhatsApp request was
+    // accepted. Only that number's upcoming requests, and only date/time/status.
+    if (body.action === "status") {
+      if (!validPhone(body.phone)) return json({ ok: false, error: "A valid WhatsApp phone is required." }, 400);
+      const { results } = await env.DB.prepare(
+        "SELECT a.date, a.time, a.status FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE p.phone = ? AND a.booking_channel = 'whatsapp' AND a.date >= ? ORDER BY a.id DESC LIMIT 5"
+      ).bind(body.phone, clinicDate()).all();
+      return json({ ok: true, appointments: results || [] });
+    }
+
     if (body.action === "slots" && body.doctor_id === undefined) {
       if (!validDate(body.date)) return json({ ok: false, error: "A valid future date is required." }, 400);
       return json({ ok: true, date: body.date, available_slots: await getClinicSlots(env, body.date) });
