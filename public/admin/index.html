@@ -895,8 +895,15 @@ async function loadDoctors() {
 async function setStatus(id, status, msg, doctorId) {
   try {
     const r = await api('/api/admin/appointments', { method: 'PATCH', body: { id, status, doctor_id: doctorId } });
-    if (r.ok) { toast(msg || 'Updated'); await loadData(); }
-    else { toast(r.data.error || 'Update failed (' + r.status + ')'); render(); }
+    if (r.ok) {
+      const notification = r.data.whatsapp_notification;
+      if (notification && notification.sent !== true) {
+        toast('Appointment updated, but WhatsApp reply failed: ' + (notification.error || 'Please retry the decision.'));
+      } else {
+        toast(msg || 'Updated');
+      }
+      await loadData();
+    } else { toast(r.data.error || 'Update failed (' + r.status + ')'); render(); }
   } catch (e) {
     if (e.message !== 'unauthorized') { toast('Status update failed. Check your connection and try again.'); render(); }
   }
@@ -1647,7 +1654,7 @@ document.addEventListener('click', async e => {
     case 'accept': {
       const pick = document.getElementById('asg-' + id);
       if (pick && !pick.value) { b.disabled = false; toast('Select a doctor first.'); pick.focus(); break; }
-      setStatus(id, 'confirmed', 'Appointment accepted. You can send the confirmation from Requests > Accepted.', pick ? Number(pick.value) : undefined); break;
+      setStatus(id, 'confirmed', 'Appointment accepted and WhatsApp confirmation sent.', pick ? Number(pick.value) : undefined); break;
     }
     case 'reschedule': b.disabled = false; await rescheduleAppointment(id); break;
     case 'viewchat': b.disabled = false; viewAppointmentChat(id); break;
