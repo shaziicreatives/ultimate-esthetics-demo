@@ -730,6 +730,21 @@ function playAppointmentAlert() {
  } catch(e) {}
  vibrate([70,45,120,55,190]);
 }
+let pendingAppointmentAlarmTimer=null;
+const activeAppointmentAlarms=new Set();
+function startPendingAppointmentAlarm(){
+ if(pendingAppointmentAlarmTimer!==null)return;
+ // Strong, rapid opening burst; then repeat until every newly arrived request is handled.
+ playAppointmentAlert();
+ pendingAppointmentAlarmTimer=setInterval(()=>{
+  if(activeAppointmentAlarms.size===0){stopPendingAppointmentAlarm();return;}
+  playAppointmentAlert();
+ },4200);
+}
+function stopPendingAppointmentAlarm(){
+ if(pendingAppointmentAlarmTimer!==null){clearInterval(pendingAppointmentAlarmTimer);pendingAppointmentAlarmTimer=null;}
+ activeAppointmentAlarms.clear();
+}
 async function refreshNotificationAccessButton() {
   const b = $('#notificationAccessBtn');
   if (!b) return;
@@ -825,7 +840,17 @@ async function loadData(first) {
    proc:a.treatment||'',token:a.daily_token||null,status:a.checked_in_at&&a.status==='confirmed'?'in_room':(a.status==='noshow'?'no_show':a.status),source:a.source||'',channel:a.booking_channel||a.source||'website',transcript:a.whatsapp_transcript||'',fu:a.follow_up_date||''
   }));
   const pendingIds=appts.filter(a=>a.status==='pending').map(a=>String(a.id));
-  if(seenPendingIds!==null&&pendingIds.some(id=>!seenPendingIds.has(id))){playAppointmentAlert();toast('New appointment request!');}
+  const pendingNow=new Set(pendingIds);
+  if(seenPendingIds!==null){
+   const fresh=pendingIds.filter(id=>!seenPendingIds.has(id));
+   if(fresh.length){
+    fresh.forEach(id=>activeAppointmentAlarms.add(id));
+    startPendingAppointmentAlarm();
+    toast('NEW APPOINTMENT REQUEST — Accept or reject to stop the alarm.');
+   }
+  }
+  for(const id of [...activeAppointmentAlarms]) if(!pendingNow.has(id)) activeAppointmentAlarms.delete(id);
+  if(activeAppointmentAlarms.size===0) stopPendingAppointmentAlarm();
   seenPendingIds=new Set(pendingIds);
   if(vr.ok){const cachedHistory=state.visits.filter(v=>state.historyLoaded[Number(v.patient_id)]);const combined=new Map((vr.data.visits||[]).concat(cachedHistory).map(v=>[Number(v.id),v]));state.visits=[...combined.values()];state.financialPatients=vr.data.patients||[];state.financialById=new Map(state.financialPatients.map(p=>[Number(p.id),p]));}
   const sig=JSON.stringify(appts)+JSON.stringify(vr.ok?(vr.data.visits||[]):[]),changed=sig!==state.sig;
