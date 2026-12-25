@@ -48,10 +48,6 @@ function validPhone(value) {
   return typeof value === "string" && /^\+[1-9]\d{7,14}$/.test(value);
 }
 
-function normalName(value) {
-  return typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLocaleLowerCase().slice(0, 120) : "";
-}
-
 async function getSlots(env, doctorId, date) {
   const { results } = await env.DB.prepare(
     "SELECT time FROM appointments WHERE doctor_id = ? AND date = ? AND status NOT IN ('cancelled', 'rejected', 'no_show')"
@@ -108,24 +104,6 @@ export async function onRequestPost({ request, env, waitUntil }) {
         doctor_id: doctorId,
         available_slots: await getSlots(env, doctorId, body.date)
       });
-    }
-
-    if (body.action === "history") {
-      // Read-only. The CRM sends this only for the patient's own WhatsApp number.
-      const name = normalName(body.name);
-      const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-      if (!name || !validPhone(phone)) {
-        return json({ ok: false, error: "Full name and registered phone are required." }, 400);
-      }
-      const { results: patients } = await env.DB.prepare(
-        "SELECT id, name FROM patients WHERE substr(replace(replace(replace(phone, '+', ''), ' ', ''), '-', ''), -10) = ?"
-      ).bind(phone.slice(-10)).all();
-      const patient = (patients || []).find(row => normalName(row.name) === name);
-      if (!patient) return json({ ok: true, found: false, appointments: [] });
-      const { results } = await env.DB.prepare(
-        "SELECT a.date, a.time, a.status, a.treatment, d.name AS doctor FROM appointments a JOIN doctors d ON d.id = a.doctor_id WHERE a.patient_id = ? ORDER BY a.date DESC, a.time DESC LIMIT 10"
-      ).bind(patient.id).all();
-      return json({ ok: true, found: true, appointments: results || [] });
     }
 
     if (body.action !== "book") return json({ ok: false, error: "Unsupported appointment action." }, 400);
