@@ -1658,7 +1658,7 @@ document.addEventListener('click', async e => {
     }
     case 'reschedule': b.disabled = false; await rescheduleAppointment(id); break;
     case 'viewchat': b.disabled = false; viewAppointmentChat(id); break;
-    case 'reject': setStatus(id, 'rejected', 'Rejected.'); break;
+    case 'reject': setStatus(id, 'rejected', 'Appointment rejected and WhatsApp reply sent.'); break;
     case 'cancel': setStatus(id, 'cancelled', 'Cancelled.'); break;
     case 'restore': state.tab = 'pending'; setStatus(id, 'pending', 'Moved back to pending.'); break;
     case 'done': setStatus(id, 'done', 'Visit marked as completed.'); break;
