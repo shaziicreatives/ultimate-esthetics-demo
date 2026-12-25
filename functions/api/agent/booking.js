@@ -41,7 +41,8 @@ function clinicDate() {
 function validDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(value + "T00:00:00Z");
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && value >= clinicDate();
+  // The clinic is closed on Sundays; enforce this in the API, not only in the AI prompt.
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && date.getUTCDay() !== 0 && value >= clinicDate();
 }
 
 function validPhone(value) {
