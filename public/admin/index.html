@@ -741,6 +741,13 @@ function markAlarmHandled(id){
  try{localStorage.setItem(HANDLED_KEY,JSON.stringify([...handledAlarms().add(String(id))].slice(-500)));}catch(e){}
  if(activeAppointmentAlarms.size===0)stopPendingAppointmentAlarm();
 }
+// Accept or reject silences the alarm at once, including older requests that
+// were ringing with it. A new request rings again.
+function silenceAppointmentAlarm(id){
+ const others=[...activeAppointmentAlarms].filter(other=>other!==String(id));
+ [String(id),...others].forEach(markAlarmHandled);
+ if(others.length)setTimeout(()=>toast(others.length+' more request(s) are still pending in Requests.'),3000);
+}
 function alarmAudio(){
  beepCtx=beepCtx||(new (window.AudioContext||window.webkitAudioContext)());
  if(beepCtx.state==='suspended')beepCtx.resume().then(showSoundHint).catch(()=>{});
@@ -948,6 +955,7 @@ async function setStatus(id, status, msg, doctorId) {
   try {
     const r = await api('/api/admin/appointments', { method: 'PATCH', body: { id, status, doctor_id: doctorId } });
     if (r.ok) {
+      if (status === 'confirmed' || status === 'rejected') silenceAppointmentAlarm(id);
       const notification = r.data.whatsapp_notification;
       if (notification && notification.sent !== true) {
         toast('Appointment updated, but WhatsApp reply failed: ' + (notification.error || 'Please retry the decision.'));
