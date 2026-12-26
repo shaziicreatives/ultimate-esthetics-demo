@@ -736,9 +736,21 @@ let alarmLoop=null;
 const activeAppointmentAlarms=new Set();
 const HANDLED_KEY='ue_alarm_handled';
 function handledAlarms(){try{return new Set(JSON.parse(localStorage.getItem(HANDLED_KEY)||'[]'));}catch(e){return new Set();}}
+function saveHandledAlarms(ids){try{localStorage.setItem(HANDLED_KEY,JSON.stringify([...ids].slice(-1000)));}catch(e){}}
+// Always give a visible way to stop the sound.
+function showStopButton(){
+ let button=document.getElementById('alarmStop');
+ if(activeAppointmentAlarms.size===0){if(button)button.remove();return;}
+ if(button)return;
+ button=document.createElement('button');button.id='alarmStop';button.type='button';
+ button.textContent='🔕 Stop beeping';
+ button.style.cssText='position:fixed;right:12px;top:12px;z-index:9999;padding:12px 16px;border:0;border-radius:12px;background:#b3261e;color:#fff;font-weight:700';
+ button.onclick=()=>{[...activeAppointmentAlarms].forEach(markAlarmHandled);showStopButton();};
+ document.body.appendChild(button);
+}
 function markAlarmHandled(id){
  activeAppointmentAlarms.delete(String(id));
- try{localStorage.setItem(HANDLED_KEY,JSON.stringify([...handledAlarms().add(String(id))].slice(-500)));}catch(e){}
+ try{localStorage.setItem(HANDLED_KEY,JSON.stringify([...handledAlarms().add(String(id))].slice(-1000)));}catch(e){}
  if(activeAppointmentAlarms.size===0)stopPendingAppointmentAlarm();
 }
 // Accept or reject silences the alarm at once, including older requests that
@@ -792,11 +804,11 @@ function showSoundHint(){
 window.addEventListener('ue:clinic-authenticated',()=>setTimeout(showSoundHint,300));
 document.addEventListener('visibilitychange',()=>{try{if(beepCtx)beepCtx.resume().then(showSoundHint).catch(()=>{});}catch(e){}});
 function startPendingAppointmentAlarm(){
- playAlarmLoop();showSoundHint();vibrate([300,150,300,150,300]);
+ playAlarmLoop();showSoundHint();showStopButton();vibrate([300,150,300,150,300]);
 }
 function stopPendingAppointmentAlarm(){
  if(alarmLoop){try{alarmLoop.stop();}catch(e){}alarmLoop=null;}
- activeAppointmentAlarms.clear();showSoundHint();
+ activeAppointmentAlarms.clear();showSoundHint();showStopButton();
 }
 // Worker timers keep checking for new requests while the tab is in the background.
 function startClinicPoll(tick){
@@ -899,8 +911,14 @@ async function loadData(first) {
    did:a.doctor_id,doc:a.doctor_name||'',date:a.date||'',time:String(a.time||'').slice(0,5),
    proc:a.treatment||'',token:a.daily_token||null,status:a.checked_in_at&&a.status==='confirmed'?'in_room':(a.status==='noshow'?'no_show':a.status),source:a.source||'',channel:a.booking_channel||a.source||'website',transcript:a.whatsapp_transcript||'',fu:a.follow_up_date||''
   }));
-  // Requests already waiting when the page opens ring too; past dates do not.
+  // Only new requests ring. Ones that were already waiting when the page
+  // opened stay quiet, unless they arrived in the last few minutes.
   const handled=handledAlarms();
+  if(first){
+   const recent=Date.now()-5*60*1000;
+   raw.filter(a=>a.status==='pending'&&!(Date.parse(String(a.created_at||'').replace(' ','T')+'Z')>recent)).forEach(a=>handled.add(String(a.id)));
+   saveHandledAlarms(handled);
+  }
   const pendingIds=appts.filter(a=>a.status==='pending'&&a.date>=todayStr()&&!handled.has(String(a.id))).map(a=>String(a.id));
   const pendingNow=new Set(pendingIds);
   for(const id of [...activeAppointmentAlarms]) if(!pendingNow.has(id)) activeAppointmentAlarms.delete(id);
